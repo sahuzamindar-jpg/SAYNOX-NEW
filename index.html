@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060506">
+<title>Light Wars</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="lobby" class="screen">
+  <div class="brand">
+    <h1>LIGHT WARS</h1>
+    <div class="line"></div>
+    <p class="by">Developed by SANJY</p>
+  </div>
+  <div class="card">
+    <input id="name" placeholder="Your name" maxlength="10" autocomplete="off">
+    <button id="create">Make Room</button>
+    <div class="or"><span>or</span></div>
+    <input id="code" placeholder="Room code" maxlength="4" autocomplete="off" autocapitalize="characters">
+    <button id="join" class="alt">Join Room</button>
+    <button id="solo" class="ghost">Solo Practice</button>
+    <p id="msg"></p>
+  </div>
+</div>
+
+<div id="wait" class="screen" hidden>
+  <p class="lbl">Room code</p>
+  <div id="rc"></div>
+  <p id="cnt">1 player</p>
+  <button id="start">Start</button>
+  <p id="ld">Loading target scanner...</p>
+</div>
+
+<div id="game" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="scopeUI" hidden>
+    <div class="ring"></div>
+    <div class="mount"></div>
+    <div class="lens"><div class="lin"><video id="cam2" playsinline muted autoplay></video><div class="ret"></div></div>
+      <div class="pill top">HP <b id="sHp">100</b><span class="seg"><i id="sHpBar"></i></span></div>
+      <div class="ztag" id="zlab">1.5×</div>
+      <div class="pill bot"><span class="bi">|||</span><b id="sAm">8</b><span class="seg"><i id="sAmBar"></i></span></div>
+    </div>
+  </div>
+  <canvas id="g3d"></canvas>
+  <button id="gfix">Turn gun</button>
+  <div id="cross"><s></s><s></s><s></s><s></s></div>
+  <svg id="rring" viewBox="0 0 72 72" width="72" height="72"><circle cx="36" cy="36" r="31" class="trk"/><circle id="rprog" cx="36" cy="36" r="31" pathLength="100"/></svg>
+  <div id="pl"></div>
+  <svg id="hm" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M5 5l5 5M19 5l-5 5M5 19l5-5M19 19l-5-5"/></svg>
+  <div id="gbox">
+    <div id="gsw-area">
+      <svg id="gico" viewBox="0 0 120 44" width="96" height="35" fill="currentColor"></svg>
+      <div class="gtxt"><b id="gname">AR</b><span id="gammo">8/8</span></div>
+    </div>
+    <button id="gun" aria-label="Switch gun">&#8635;</button>
+  </div>
+  <div id="kills">Kills 0</div>
+  <div id="hp"><i id="hpb"></i><b id="hpt">100</b></div>
+  <div id="rl" hidden><span><small>Reloading</small><b id="rlt"></b></span></div>
+  <button id="fire" aria-label="Fire"><svg viewBox="0 0 24 24" width="42" height="42" fill="#fff"><path d="M12 2c3 2 4 5 4 8v9H8v-9c0-3 1-6 4-8zM8 20h8v2H8z"/></svg></button>
+  <button id="kit" aria-label="Medkit"><svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg><b>2</b></button>
+  <button id="scope">Scope</button>
+  <div id="zbar" hidden><button data-z="1">1x</button><button data-z="1.5">1.5x</button><button data-z="2">2x</button><button data-z="3">3x</button></div>
+  <button id="exit">Exit</button>
+  <div id="toast" hidden></div>
+</div>
+
+<div id="over" class="screen" hidden>
+  <h2 id="res"></h2>
+  <button id="again">Play again</button>
+</div>
+
+<div id="rot">
+  <svg viewBox="0 0 120 120" width="150" height="150" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <g class="ph">
+      <rect x="42" y="22" width="36" height="76" rx="7"/>
+      <line x1="54" y1="30" x2="66" y2="30"/>
+      <circle cx="60" cy="90" r="2.5" fill="currentColor"/>
+    </g>
+    <path class="arc" d="M96 40 A 44 44 0 0 1 100 80"/>
+    <path class="arc" d="M100 80 l-7 -8 m7 8 l8 -6"/>
+  </svg>
+  <p>Rotate your phone</p>
+  <small>Hold it sideways to play</small>
+  <button id="rotok">OK</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/examples/js/loaders/GLTFLoader.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
