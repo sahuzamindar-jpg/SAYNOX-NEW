@@ -132,3 +132,5 @@ button.ghost{background:transparent;box-shadow:none;border-color:transparent;col
 #game.scoped #g3d{display:none}
 #gfix{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));width:auto;max-width:none;padding:5px 12px;font-size:.65rem;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);box-shadow:none;opacity:.7}
 #game.scoped #gfix{display:none}
+#g3s{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(48px + env(safe-area-inset-top,0px));font-size:.65rem;color:#fff;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:4px;pointer-events:none;max-width:60vw}
+#game.scoped #g3s{display:none}
