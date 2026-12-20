@@ -1,136 +1,413 @@
-:root{--bg:#060506;--crim:#b8182c;--wine:#7a0f1d;--soft:#e8c9cc;--tx:#f1e9e7;--glass:rgba(255,255,255,.05);--edge:rgba(255,255,255,.12)}
-*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
-[hidden]{display:none!important}
-html,body{height:100%;background:var(--bg);color:var(--tx);font-family:"SF Pro Display",Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
-body::before{content:"";position:fixed;inset:-20%;z-index:-1;filter:blur(90px);background:radial-gradient(circle at 18% 22%,rgba(150,14,32,.42) 0,transparent 42%),radial-gradient(circle at 82% 80%,rgba(105,8,22,.38) 0,transparent 46%),radial-gradient(circle at 75% 12%,rgba(55,4,10,.5) 0,transparent 38%)}
-.screen{height:100%;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px}
+const $ = (id) => document.getElementById(id);
+const show = (v) => ["lobby", "wait", "game", "over"].forEach((x) => ($(x).hidden = x !== v));
+let ws, model, stream, isHost = false, live = false, solo = false, busy = false;
+let shotGap = 500, kits = 2, myHp = 100, roomCode, myId, target, players = [], cur = 0, nextShot = 0, scanMs = 0, ticking = false, kills = 0, ac;
+const cv = document.createElement("canvas"), cx = cv.getContext("2d");
+const H = 192; // scan strip height in pixels: a thin strip = very fast scan
+let zoom = 1;
 
-/* ---------- lobby ---------- */
-.brand{text-align:center;margin-bottom:8px}
-h1{font-size:clamp(1.7rem,8vw,2.6rem);font-weight:300;letter-spacing:.42em;padding-left:.42em;color:var(--tx)}
-.line{width:56px;height:2px;margin:14px auto 12px;background:linear-gradient(90deg,transparent,var(--crim),transparent)}
-.by{font-size:.7rem;letter-spacing:.32em;text-transform:uppercase;color:var(--soft);opacity:.7}
-.card{width:100%;max-width:340px;display:flex;flex-direction:column;gap:12px;padding:22px;border-radius:22px;background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 30px 60px -30px #000}
-input{width:100%;padding:14px;border-radius:14px;border:1px solid var(--edge);background:rgba(0,0,0,.35);color:var(--tx);font-size:1rem;text-align:center;letter-spacing:.08em;outline:none;transition:border-color .2s}
-input:focus{border-color:rgba(184,24,44,.7)}
-input::placeholder{color:rgba(241,233,231,.38);letter-spacing:.12em;text-transform:uppercase;font-size:.78rem}
-button{width:100%;max-width:340px;padding:14px;border:1px solid var(--edge);border-radius:14px;background:linear-gradient(180deg,#b8182c,#8a1020);color:#fff;font-size:.82rem;font-weight:600;letter-spacing:.2em;text-transform:uppercase;box-shadow:0 12px 30px -14px rgba(184,24,44,.8);transition:transform .12s,filter .2s}
-button:active{transform:scale(.97);filter:brightness(1.15)}
-button.alt{background:var(--glass);box-shadow:none}
-button.ghost{background:transparent;box-shadow:none;border-color:transparent;color:var(--soft);opacity:.75;letter-spacing:.16em}
-.or{display:flex;align-items:center;gap:12px;color:rgba(241,233,231,.35);font-size:.7rem;letter-spacing:.3em;text-transform:uppercase}
-.or::before,.or::after{content:"";flex:1;height:1px;background:var(--edge)}
-#msg{min-height:1em;text-align:center;font-size:.8rem;color:#e58a93}
+// mag = bullets, rl = full reload seconds (when mag is empty), d = solo damage range
+const G = [
+  { k: "smg", n: "SMG", mag: 12, rl: 0.8, d: [6, 9] },
+  { k: "ar", n: "AR", mag: 8, rl: 1.4, d: [10, 14] },
+  { k: "shotgun", n: "Shotgun", mag: 4, rl: 2.2, d: [25, 35] },
+  { k: "sniper", n: "Sniper", mag: 3, rl: 2.5, d: [40, 50] },
+];
+G.forEach((g) => { g.ammo = g.mag; g.rt = 0; });
 
-/* ---------- waiting room ---------- */
-.lbl{font-size:.7rem;letter-spacing:.32em;text-transform:uppercase;color:var(--soft);opacity:.7}
-#rc{font-size:4rem;font-weight:300;letter-spacing:.3em;padding-left:.3em;color:var(--tx);text-shadow:0 0 30px rgba(184,24,44,.55)}
-#cnt,#ld{font-size:.85rem;letter-spacing:.12em;color:var(--soft);opacity:.8}
-#start{max-width:260px}
+// Small side-view gun pictures drawn as SVG (no image files, so nothing to load).
+const ICON = {
+  smg: '<rect x="18" y="16" width="12" height="5" rx="1"/><rect x="30" y="14" width="50" height="12" rx="2"/><rect x="44" y="10" width="14" height="4"/><rect x="80" y="17" width="26" height="5"/><rect x="104" y="15" width="7" height="9" rx="1"/><rect x="52" y="26" width="9" height="16" rx="1"/><polygon points="36,26 46,26 42,40 34,40"/>',
+  ar: '<polygon points="4,14 26,16 26,28 4,30"/><rect x="26" y="14" width="44" height="13" rx="2"/><rect x="38" y="9" width="22" height="5" rx="1"/><rect x="70" y="15" width="26" height="10" rx="1"/><rect x="96" y="18" width="18" height="4"/><rect x="112" y="16" width="6" height="8" rx="1"/><polygon points="48,27 58,27 62,41 52,41"/><polygon points="32,27 40,27 38,40 31,40"/>',
+  shotgun: '<polygon points="2,16 28,18 28,28 6,35"/><rect x="28" y="16" width="22" height="11" rx="2"/><rect x="50" y="16" width="66" height="6"/><rect x="50" y="23" width="56" height="4"/><rect x="68" y="24" width="20" height="8" rx="3"/><polygon points="36,27 43,27 41,37 34,37"/><rect x="112" y="12" width="3" height="4"/>',
+  sniper: '<polygon points="0,16 30,17 30,28 6,33"/><rect x="30" y="17" width="26" height="9" rx="1"/><rect x="38" y="6" width="38" height="7" rx="3.5"/><rect x="45" y="13" width="3" height="4"/><rect x="66" y="13" width="3" height="4"/><rect x="56" y="19" width="56" height="4"/><rect x="110" y="17" width="8" height="8" rx="1"/><rect x="44" y="26" width="7" height="9" rx="1"/><polygon points="36,26 42,26 40,37 34,37"/><polygon points="88,23 91,23 84,41 81,41"/><polygon points="94,23 97,23 103,41 100,41"/>',
+};
 
-/* ---------- game ---------- */
-#game{position:fixed;inset:0;background:#000;color:var(--tx)}
-#cam{width:100%;height:100%;object-fit:cover}
-#cross{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;filter:drop-shadow(0 0 3px #000)}
-#cross s{position:absolute;background:#fff}
-#cross s:nth-child(1){left:50%;top:0;width:2px;height:12px;margin-left:-1px}
-#cross s:nth-child(2){left:50%;bottom:0;width:2px;height:12px;margin-left:-1px}
-#cross s:nth-child(3){top:50%;left:0;height:2px;width:12px;margin-top:-1px}
-#cross s:nth-child(4){top:50%;right:0;height:2px;width:12px;margin-top:-1px}
-#hp{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));width:40vw;max-width:320px;height:26px;background:#0008;border:1px solid #fff9;border-radius:10px;overflow:hidden}
-#hpb{position:absolute;inset:0;width:100%;background:#fff;transition:width .25s,background .25s}
-#hpt{position:absolute;inset:0;display:grid;place-items:center;font-size:.85rem;color:#000}
-#fire{position:absolute;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:88px;height:88px;max-width:none;padding:0;border-radius:50%;background:rgba(184,24,44,.45);border:2px solid rgba(255,255,255,.65);display:grid;place-items:center;touch-action:manipulation;box-shadow:none}
-#fire:active{background:rgba(184,24,44,.75)}
-#fire.lock{opacity:.35}
-#rl{position:absolute;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:88px;height:88px;border-radius:50%;display:grid;place-items:center;text-align:center;font-weight:800;color:#fff;text-shadow:0 0 4px #000;pointer-events:none}
-#rl small{display:block;font-size:.55rem;font-weight:600}
+function goFull() {
+  try {
+    const e = document.documentElement;
+    const p = (e.requestFullscreen || e.webkitRequestFullscreen).call(e);
+    p && p.catch && p.catch(() => {});
+  } catch (err) {}
+}
 
-/* gun box (top right) */
-#gbox{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:calc(16px + env(safe-area-inset-right,0px));display:flex;align-items:stretch;gap:8px}
-#gsw-area{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:14px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .12s}
-#gsw-area.nudge{transform:translateX(-6px)}
-#gico{color:#fff;flex:none}
-.gtxt{display:flex;flex-direction:column;min-width:64px}
-.gtxt b{font-size:.8rem;letter-spacing:.14em;text-transform:uppercase}
-.gtxt span{font-size:.95rem;font-weight:700;color:var(--soft)}
-#gun{width:44px;max-width:none;padding:0;font-size:1.3rem;border-radius:14px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25);box-shadow:none}
+async function scan() {
+  const v = $("cam");
+  if (!v.videoWidth) { cv.width = 86; cv.height = H; await model.detect(cv, 3, 0.55); return false; } // warm-up
+  const sw = innerWidth, sh = innerHeight, s = Math.max(sw / v.videoWidth, sh / v.videoHeight);
+  const [px, py] = aimPoint();
+  const vh = sh / s / zoom, bw = vh * 0.45; // visible height (zoom-aware) and strip width
+  const sx = Math.min(Math.max(px - bw / 2, 0), v.videoWidth - bw);
+  const sy = Math.min(Math.max(py - vh / 2, 0), v.videoHeight - vh);
+  const k = H / vh;
+  cv.width = Math.round(bw * k); cv.height = H;
+  cx.drawImage(v, sx, sy, bw, vh, 0, 0, cv.width, H);
+  const r = await model.detect(cv, 3, 0.55);
+  const x = (px - sx) * k, y = (py - sy) * k;
+  return r.some((o) => o.class === "person" && x > o.bbox[0] && x < o.bbox[0] + o.bbox[2] && y > o.bbox[1] && y < o.bbox[1] + o.bbox[3]);
+}
 
-/* target list (top left) */
-#pl{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:6px;align-items:flex-start;max-height:55vh;overflow:auto}
-#pl button{width:auto;max-width:none;padding:6px 12px;font-size:.72rem;letter-spacing:.1em;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.3);box-shadow:none;text-transform:none;font-weight:600}
-#pl button.sel{background:linear-gradient(180deg,#b8182c,#8a1020);border-color:#fff}
+async function prep() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    $("cam").srcObject = stream;
+    await tf.ready();
+    model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+    await scan(); // warm-up so the first real shot isn't slow
+    $("ld").textContent = "Ready";
+    if (solo) begin();
+  } catch (e) { $("ld").textContent = "Allow camera access and reload the page"; }
+}
 
-#exit{position:absolute;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:auto;max-width:none;padding:5px 14px;font-size:.65rem;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);box-shadow:none;opacity:.7}
-#toast{position:absolute;left:50%;top:calc(52px + env(safe-area-inset-top,0px));transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.25);font-size:.8rem;letter-spacing:.06em;white-space:nowrap}
+// ---------- target list: "None" + every other living player ----------
+function renderPl() {
+  const o = players.filter((p) => p.id !== myId && p.alive);
+  if (target !== "none" && !o.some((p) => p.id === target)) target = o[0] ? o[0].id : "none";
+  const box = $("pl");
+  box.innerHTML = "";
+  if (solo) return;
+  const add = (id, name) => {
+    const b = document.createElement("button");
+    b.textContent = name; if (id === target) b.className = "sel";
+    b.onclick = () => { target = id; renderPl(); };
+    box.appendChild(b);
+  };
+  add("none", "None");
+  o.forEach((p) => add(p.id, p.name));
+}
 
-/* effects */
-.mf{position:absolute;left:50%;top:50%;border-radius:50%;pointer-events:none;background:radial-gradient(circle,#fff 0,#ff9aa3 28%,rgba(184,24,44,.55) 55%,transparent 72%);animation:mf .14s ease-out forwards}
-.mf.smg{width:34px;height:34px}.mf.ar{width:46px;height:46px}.mf.shotgun{width:100px;height:64px}.mf.sniper{width:140px;height:30px;background:radial-gradient(ellipse,#fff 0,#fff 20%,#ff9aa3 40%,rgba(184,24,44,.6) 62%,transparent 75%)}
-@keyframes mf{from{opacity:1;transform:translate(-50%,-50%) scale(.5)}to{opacity:0;transform:translate(-50%,-50%) scale(1.15)}}
-#hm{position:absolute;left:50%;top:50%;margin:-20px 0 0 -20px;opacity:0;pointer-events:none;filter:drop-shadow(0 0 3px #000)}
-#hm.on{animation:hm .25s ease-out}
-@keyframes hm{0%{opacity:1;transform:scale(.7)}100%{opacity:0;transform:scale(1.25)}}
-#kills{position:absolute;top:calc(76px + env(safe-area-inset-top,0px));right:calc(16px + env(safe-area-inset-right,0px));padding:5px 12px;border-radius:10px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25);font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-.dmg{position:absolute;left:50%;top:40%;font-size:2.2rem;font-weight:800;color:#fff;text-shadow:0 0 8px #b8182c,0 0 3px #000;animation:up .8s ease-out forwards}
-@keyframes up{to{transform:translateY(-60px);opacity:0}}
-.flash{animation:fl .3s}
-@keyframes fl{50%{box-shadow:inset 0 0 90px #b8182c}}
+function toast(t) {
+  const e = $("toast");
+  e.textContent = t; e.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (e.hidden = true), 2500);
+}
 
-/* ---------- game over ---------- */
-#res{font-size:2.2rem;font-weight:300;letter-spacing:.3em;padding-left:.3em;text-transform:uppercase}
-#over button{max-width:260px}
+function connect(code) {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?room=" + code);
+  ws.onopen = () => {
+    roomCode = code;
+    ws.send(JSON.stringify({ t: "name", name: $("name").value.trim() || "Player" }));
+  };
+  ws.onerror = () => ($("msg").textContent = "Connection failed");
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "full" || m.t === "busy") {
+      $("msg").textContent = m.t === "full" ? "Room is full" : "Game already started";
+      try { ws.close(); } catch (e) {}
+    }
+    if (m.t === "you") {
+      myId = m.id; enterRoom();
+      $("rc").textContent = roomCode; show("wait"); prep();
+    }
+    if (m.t === "kill") { kills++; $("kills").textContent = "Kills " + kills; }
+    if (m.t === "list") { isHost = m.host === myId; $("start").hidden = !isHost; players = m.list; $("cnt").textContent = players.length + (players.length === 1 ? " player" : " players"); renderPl(); }
+    if (m.t === "start") begin();
+    if (m.t === "dmg") { dmgText("-" + m.d); hitMarker(); }
+    if (m.t === "out") toast(m.name + " was eliminated");
+    if (m.t === "hp") {
+      const c = Math.round((255 * m.hp) / 100);
+      $("hpb").style.width = m.hp + "%";
+      $("hpb").style.background = `rgb(255,${c},${c})`;
+      $("hpt").textContent = m.hp;
+      myHp = m.hp;
+      if (m.heal) { kits = m.kits; kitUi(); dmgText("+30"); }
+      else {
+        $("game").classList.remove("flash"); void $("game").offsetWidth; $("game").classList.add("flash");
+        navigator.vibrate && navigator.vibrate(120);
+      }
+    }
+    if (m.t === "over") {
+      live = false; document.body.classList.remove("live", "room");
+      $("res").textContent = m.win ? "You won" : "You lost"; show("over");
+    }
+  };
+}
 
-/* ---------- rotate notice ---------- */
-#rot{position:fixed;inset:0;z-index:50;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(6,5,6,.94);color:var(--tx);text-align:center}
-#rot p{font-size:1.2rem;font-weight:300;letter-spacing:.3em;padding-left:.3em;text-transform:uppercase}
-#rot small{font-size:.75rem;letter-spacing:.14em;color:var(--soft);opacity:.7}
-#rot button{width:auto;max-width:none;margin-top:10px;padding:10px 28px}
-#rot .ph{transform-origin:60px 60px;animation:turn 2.6s ease-in-out infinite}
-#rot .arc{opacity:.55}
-@keyframes turn{0%,18%{transform:rotate(0)}58%,100%{transform:rotate(-90deg)}}
-@media (orientation:portrait){body.room:not(.rotok) #rot{display:flex}body.room.live #rot{display:flex}}
+// "Rotate your phone" notice: shown in portrait once you are inside a room.
+function enterRoom() { document.body.classList.add("room"); }
+$("rotok").onclick = () => document.body.classList.add("rotok");
 
-#cam{transform-origin:50% 50%;transition:transform .15s ease-out;will-change:transform}
-#game{overflow:hidden}
-#zbar button{width:46px;height:46px;max-width:none;padding:0;border-radius:50%;font-size:.75rem;font-weight:800;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.4);box-shadow:none;touch-action:manipulation}
-#zbar button.on{background:#ff1f2d;border-color:#fff}
-#zbar{position:absolute;right:calc(78px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);display:flex;gap:8px}
-#zbar[hidden]{display:none}
-#scope{position:absolute;right:calc(16px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);width:52px;height:52px;max-width:none;padding:0;border-radius:50%;font-size:.7rem;font-weight:800;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.5);box-shadow:none;touch-action:manipulation}
-#scope.on{background:#ff1f2d;border-color:#fff}
-#rring{position:absolute;left:50%;top:50%;margin:-36px 0 0 -36px;pointer-events:none;filter:drop-shadow(0 0 3px #000)}
-#rring circle{fill:none}
-#rring .trk{stroke:rgba(255,255,255,.35);stroke-width:1.5}
-#rprog{stroke:#ff3b47;stroke-width:3;stroke-linecap:round;stroke-dasharray:100 100;stroke-dashoffset:100;transform:rotate(-90deg);transform-origin:36px 36px;transition:stroke-dashoffset .1s linear}
-#kit{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:50%;transform:translateY(-50%);width:52px;height:52px;max-width:none;padding:0;border-radius:50%;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.5);box-shadow:none;display:grid;place-items:center;touch-action:manipulation}
-#kit[hidden]{display:none}
-#kit svg{width:26px;height:26px;fill:#ff3b47}
-#kit b{position:absolute;right:-4px;top:-4px;min-width:20px;height:20px;border-radius:10px;background:#fff;color:#000;font-size:.75rem;display:grid;place-items:center}
-#kit.lock{opacity:.35}
+$("create").onclick = () => {
+  goFull();
+  connect(Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join(""));
+};
+$("join").onclick = () => {
+  const c = $("code").value.trim().toUpperCase();
+  if (c.length !== 4) return ($("msg").textContent = "Enter a 4-character code");
+  goFull(); connect(c);
+};
+$("solo").onclick = () => {
+  goFull(); solo = true; enterRoom();
+  $("rc").textContent = "Practice"; $("cnt").hidden = true; $("start").hidden = true;
+  show("wait"); prep();
+};
+$("start").onclick = () => {
+  if (!model) return ($("ld").textContent = "Still loading, wait a moment...");
+  goFull(); ws.send(JSON.stringify({ t: "start" }));
+};
+// Two taps to exit, so you can't leave a match by accident.
+$("again").onclick = () => { show("wait"); enterRoom(); };
+$("exit").onclick = () => {
+  const b = $("exit");
+  if (b.dataset.arm) return location.reload();
+  b.dataset.arm = 1; b.textContent = "Tap again";
+  setTimeout(() => { delete b.dataset.arm; b.textContent = "Exit"; }, 2000);
+};
 
-#scopeUI{position:absolute;inset:0;pointer-events:none;--d:min(84vh,60vw);animation:sc .18s ease-out}
-#scopeUI[hidden]{display:none}
-@keyframes sc{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
-#game.scoped #cross{display:none}
-#scopeUI .ring{position:absolute;left:50%;top:50%;width:var(--d);height:var(--d);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 50% 35%,#272e33,#0b0e10 62%,#000);box-shadow:inset 0 0 0 4px #2c353b,0 0 30px #000b}
-#scopeUI .mount{position:absolute;left:50%;top:calc(50% + var(--d)*.44);width:calc(var(--d)*.34);height:calc(var(--d)*.13);transform:translateX(-50%);background:linear-gradient(#2a3136,#0c0f11);border-radius:6px 6px 16px 16px}
-#scopeUI .lens,#scopeUI .lin{clip-path:polygon(14% 0,86% 0,100% 18%,100% 82%,86% 100%,14% 100%,0 82%,0 18%)}
-#scopeUI .lens{position:absolute;left:50%;top:50%;width:calc(var(--d)*.8);height:calc(var(--d)*.62);transform:translate(-50%,-50%);background:linear-gradient(135deg,#38e3f5,#0b7d8d)}
-#scopeUI .lin{position:absolute;inset:3px;overflow:hidden;background:#000}
-#cam2{position:absolute;left:50%;top:50%;object-fit:cover;transform-origin:50% 50%;will-change:transform}
-#scopeUI .lin::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 40px 6px #000a}
-#scopeUI .ret{position:absolute;inset:0;z-index:1;background:linear-gradient(#fff,#fff) center/1px 100% no-repeat,linear-gradient(#fff,#fff) center/100% 1px no-repeat;-webkit-mask:radial-gradient(circle,transparent 0 12px,#000 13px);mask:radial-gradient(circle,transparent 0 12px,#000 13px);opacity:.85}
-#scopeUI .ret::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#ff3b47}
-#scopeUI .pill{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 12px;background:rgba(4,16,22,.88);border:2px solid #2fd3e6;border-radius:12px;font-weight:800;font-size:.85rem;color:#fff;white-space:nowrap}
-#scopeUI .top{top:7%}
-#scopeUI .bot{bottom:7%}
-#scopeUI .ztag{position:absolute;left:6%;top:50%;transform:translateY(-50%);padding:2px 7px;background:rgba(4,16,22,.88);border:2px solid #2fd3e6;border-radius:6px;font-weight:800;font-size:.8rem;color:#7ff0ff}
-#scopeUI .seg{display:inline-block;width:62px;height:10px;position:relative;overflow:hidden;background:repeating-linear-gradient(90deg,#1b4a52 0 6px,transparent 6px 9px)}
-#scopeUI .seg i{position:absolute;left:0;top:0;bottom:0;width:100%;background:repeating-linear-gradient(90deg,#3de6f8 0 6px,transparent 6px 9px)}
-#g3d{position:absolute;right:0;bottom:0;width:60vw;height:75vh;pointer-events:none}
-#game.scoped #g3d{display:none}
-#gfix{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));width:auto;max-width:none;padding:5px 12px;font-size:.65rem;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);box-shadow:none;opacity:.7}
-#game.scoped #gfix{display:none}
-#g3s{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(48px + env(safe-area-inset-top,0px));font-size:.65rem;color:#fff;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:4px;pointer-events:none;max-width:60vw}
-#game.scoped #g3s{display:none}
+function begin() {
+  if (!model || live) return;
+  live = true; show("game"); setScope(false); kits = 2; myHp = 100; $("kit").hidden = solo; kitUi();
+  document.body.classList.remove("rotok"); document.body.classList.add("live");
+  G.forEach((g) => { g.ammo = g.mag; g.rt = 0; });
+  nextShot = 0; kills = 0; $("kills").textContent = "Kills 0"; $("kills").hidden = solo;
+  $("hpb").style.width = "100%"; $("hpb").style.background = "#fff"; $("hpt").textContent = 100;
+  ui(); renderPl();
+  if (!ticking) { ticking = true; setInterval(ui, 100); }
+  try { screen.orientation.lock("landscape").catch(() => {}); } catch (e) {}
+}
+
+// ---------- gun switching: only changes a variable, so it is instant ----------
+function swapGun(d) { cur = (cur + d + G.length) % G.length; ui(); }
+$("gun").onclick = () => swapGun(1);
+(function swipe() {
+  const a = $("gsw-area");
+  let x0 = null;
+  a.addEventListener("pointerdown", (e) => { x0 = e.clientX; });
+  a.addEventListener("pointerup", (e) => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0; x0 = null;
+    if (Math.abs(dx) > 28) {
+      swapGun(dx < 0 ? 1 : -1);
+      a.classList.add("nudge"); setTimeout(() => a.classList.remove("nudge"), 120);
+    }
+  });
+  a.addEventListener("pointercancel", () => (x0 = null));
+})();
+
+function reload(g) {
+  g.rt = Date.now() + g.rl * 1000;
+  setTimeout(() => { g.ammo = g.mag; g.rt = 0; ui(); }, g.rl * 1000);
+}
+
+let lastIcon = "";
+function ui() {
+  const g = G[cur], now = Date.now(), left = g.rt - now, r = g.rt && left > 0;
+  if (lastIcon !== g.k) { $("gico").innerHTML = ICON[g.k]; lastIcon = g.k; }
+  $("gname").textContent = g.n;
+  $("gammo").textContent = r ? "Reloading" : g.ammo + "/" + g.mag;
+  $("fire").classList.toggle("lock", !!r || now < nextShot);
+  $("rl").hidden = !r;
+  if (!$("scopeUI").hidden) {
+    $("sHp").textContent = myHp; $("sHpBar").style.width = myHp + "%";
+    $("sAm").textContent = g.ammo; $("sAmBar").style.width = (g.ammo / g.mag) * 100 + "%";
+  }
+  const gl = nextShot - now; // ring also runs during the short pause after every shot
+  $("rprog").style.strokeDashoffset = r ? 100 * (left / (g.rl * 1000)) : gl > 0 ? 100 * (gl / shotGap) : 100;
+  if (r) {
+    $("rl").style.background = `conic-gradient(#ffffffb3 ${(1 - left / (g.rl * 1000)) * 100}%,#0006 0)`;
+    $("rlt").textContent = (left / 1000).toFixed(1);
+  }
+}
+
+function aimPoint() {
+  const v = $("cam"), sw = innerWidth, sh = innerHeight;
+  const s = Math.max(sw / v.videoWidth, sh / v.videoHeight);
+  return [(sw / 2 - (sw - v.videoWidth * s) / 2) / s, (sh / 2 - (sh - v.videoHeight * s) / 2) / s];
+}
+
+function dmgText(t) {
+  const d = document.createElement("div");
+  d.className = "dmg"; d.textContent = t;
+  d.style.marginLeft = (Math.random() * 60 - 30) + "px";
+  $("game").appendChild(d);
+  setTimeout(() => d.remove(), 800);
+}
+
+// Muzzle flash at the crosshair (CSS only, removed right after).
+function flash(k) {
+  const f = document.createElement("div");
+  f.className = "mf " + k; $("game").appendChild(f);
+  setTimeout(() => f.remove(), 160);
+}
+// White X on the crosshair when a shot really hits a person.
+function hitMarker() {
+  const h = $("hm");
+  h.classList.remove("on"); void h.getBoundingClientRect(); h.classList.add("on");
+}
+// Pause between shots: 0.5s, or longer on a slow phone (1.5x its measured scan time).
+const gap = () => Math.max(500, Math.round(scanMs * 1.5));
+
+// Detection runs only when you fire, one scan at a time, so the camera stays smooth.
+$("fire").addEventListener("pointerdown", async () => {
+  const v = $("cam"), g = G[cur], now = Date.now();
+  if (!live || busy || !v.videoWidth || g.rt || now < nextShot) return;
+  if (!document.fullscreenElement) goFull();
+  busy = true; g.ammo--; shotGap = gap(); nextShot = now + shotGap;
+  if (g.ammo <= 0) reload(g);
+  ui();
+  flash(g.k);
+  let hit = false;
+  try {
+    const t0 = performance.now();
+    hit = await scan();
+    const dt = performance.now() - t0;
+    scanMs = scanMs ? scanMs * 0.6 + dt * 0.4 : dt;
+  } catch (e) {}
+  busy = false;
+  if (hit && live) {
+    if (solo) { dmgText("-" + (g.d[0] + Math.floor(Math.random() * (g.d[1] - g.d[0] + 1)))); hitMarker(); }
+    else if (target && target !== "none") ws.send(JSON.stringify({ t: "hit", target, gun: g.k }));
+  }
+});
+
+function setZoom(z) {
+  zoom = z; $("cam2").style.transform = `scale(${z})`; $("zlab").textContent = z + "×";
+  document.querySelectorAll("#zbar button").forEach((b) => b.classList.toggle("on", +b.dataset.z === z));
+}
+document.querySelectorAll("#zbar button").forEach((b) => (b.onclick = () => setZoom(+b.dataset.z)));
+
+// One Scope button opens the zoom bar (starts at 1.5x); tap it again to close and go back to 1x.
+function setScope(on) {
+  $("zbar").hidden = !on; $("scope").classList.toggle("on", on);
+  $("scopeUI").hidden = !on; $("game").classList.toggle("scoped", on);
+  const c = $("cam2"); // the zoomed picture lives only inside the lens; the camera feed runs only while scoped
+  if (on) {
+    Object.assign(c.style, { width: innerWidth + "px", height: innerHeight + "px", marginLeft: -innerWidth / 2 + "px", marginTop: -innerHeight / 2 + "px" });
+    if (c.srcObject !== stream) c.srcObject = stream;
+    c.play && c.play().catch(() => {});
+  } else c.srcObject = null;
+  setZoom(on ? 1.5 : 1);
+}
+$("scope").onclick = () => setScope($("zbar").hidden);
+
+// Medkit: 2 per match, +30 HP. The server checks everything; this just sends the request.
+function kitUi() {
+  $("kit").querySelector("b").textContent = kits;
+  $("kit").classList.toggle("lock", kits <= 0);
+}
+$("kit").onclick = () => {
+  if (!live || solo || kits <= 0 || myHp >= 100) return;
+  kits--; kitUi();
+  ws.send(JSON.stringify({ t: "heal" }));
+};
+
+// ---- 3D hands + gun models (Three.js + GLB files). Rendered only while something moves. ----
+(function () {
+  const st = (t) => { const e = $("g3s"); if (e) e.textContent = "3D: " + t; };
+  if (!window.THREE) return st("three.js did not load");
+  if (!THREE.GLTFLoader) return st("GLTFLoader did not load");
+  st("starting");
+  const T = THREE, cv3 = $("g3d");
+  const R = new T.WebGLRenderer({ canvas: cv3, alpha: true, antialias: true });
+  R.outputEncoding = T.sRGBEncoding;
+  const sc = new T.Scene(), cam = new T.PerspectiveCamera(60, 1, 0.05, 20);
+  sc.add(new T.HemisphereLight(0xffffff, 0x555555, 1.3));
+  const dl = new T.DirectionalLight(0xffffff, 1.6); dl.position.set(1, 2, 2); sc.add(dl);
+  // clip names differ per file; the SCAR file has one long clip, so it is cut into parts by time.
+  const CFG = {
+    smg: { idle: /idle/i, fire: /fire/i, reload: /reload_fast/i },
+    ar: { cut: { idle: [2.4, 2.6], reload: [3.0, 7.2] } },
+    shotgun: { idle: /idle/i, fire: /shot/i, reload: /reload/i },
+    sniper: { idle: /idle/i, fire: /shot_nosight/i, reload: /reload_full/i },
+  };
+  const rot = JSON.parse(localStorage.getItem("lwrot2") || "{}");
+  const M = {}, A = { until: 0, kick: -1e9, sw: -1e9 };
+  let cur3 = null, run = false, clock = new T.Clock(), loader = new T.GLTFLoader();
+
+  function fit(root) { // scale to a fixed size and centre it, whatever units the file uses
+    root.updateMatrixWorld(true);
+    const box = new T.Box3(), v = new T.Vector3();
+    root.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      o.skeleton.update();
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i); o.boneTransform ? o.boneTransform(i, v) : 0; box.expandByPoint(v.applyMatrix4(o.matrixWorld)); }
+    });
+    if (box.isEmpty()) box.setFromObject(root);
+    const size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+    const k = 1.25 / Math.max(size.x, size.y, size.z);
+    const inner = new T.Group(); inner.add(root);
+    root.scale.setScalar(k); root.position.copy(c.multiplyScalar(-k));
+    return inner;
+  }
+
+  // First-person view: put the eye just behind the shoulders, looking where the hands point.
+  function rig(root) {
+    root.updateMatrixWorld(true);
+    const P = (re) => { const a = []; root.traverse((o) => { if (o.isBone && re.test(o.name)) a.push(o.getWorldPosition(new T.Vector3())); }); return a; };
+    const ua = P(/^(uparm_|upper_arm[._]?)[LR]/i), hd = P(/^hand[._]?[LR]/i);
+    if (ua.length < 2 || hd.length < 2) return null;
+    const avg = (a) => a.reduce((t, v) => t.add(v), new T.Vector3()).multiplyScalar(1 / a.length);
+    const s = avg(ua), f = avg(hd).sub(s), L = f.length();
+    f.y = 0; if (!L || f.length() < 1e-6) return null; f.normalize();
+    const up = new T.Vector3(0, 1, 0), z = f.clone().negate(), x = new T.Vector3().crossVectors(up, z).normalize();
+    const e = s.clone().addScaledVector(up, 0.25 * L).addScaledVector(f, -0.2 * L);
+    const B = new T.Matrix4().makeBasis(x, up, z).transpose();
+    const M = new T.Matrix4().makeScale(1 / L, 1 / L, 1 / L).multiply(B).multiply(new T.Matrix4().makeTranslation(-e.x, -e.y, -e.z));
+    const inner = new T.Group(); inner.add(root); inner.matrixAutoUpdate = false; inner.matrix.copy(M);
+    return inner;
+  }
+
+  function load(k, done) {
+    if (M[k]) return done && done(M[k]);
+    if (M[k] === null) return;
+    M[k] = null;
+    st("loading " + k);
+    loader.load("models/" + k + ".glb", (g) => { try {
+      g.scene.traverse((o) => (o.frustumCulled = false));
+      const holder = new T.Group();
+      const mx = new T.AnimationMixer(g.scene), cfg = CFG[k], acts = {};
+      const pick = (re) => g.animations.find((a) => re.test(a.name));
+      if (cfg.cut) {
+        const src = g.animations[0];
+        for (const n in cfg.cut) acts[n] = mx.clipAction(T.AnimationUtils.subclip(src, n, cfg.cut[n][0] * 30, cfg.cut[n][1] * 30, 30));
+      } else for (const n in cfg) { const c = pick(cfg[n]); if (c) acts[n] = mx.clipAction(c); }
+      if (acts.idle) { acts.idle.play(); acts.idle.paused = true; }
+      const back = () => { if (!acts.idle) return; acts.idle.reset().fadeIn(0.12).play(); acts.idle.paused = true; };
+      mx.addEventListener("finished", back);
+      M[k] = { holder, mx, acts, back };
+      mx.update(0);
+      const rg = rig(g.scene); holder.add(rg || fit(g.scene));
+      st(k + (rg ? " ok(rig): " : " ok(fit): ") + Object.keys(acts).join(","));
+      done && done(M[k]);
+    } catch (e) { M[k] = undefined; st(k + " error: " + e.message); } }, undefined, () => { M[k] = undefined; st(k + " file not found"); });
+  }
+
+  function play(k, n, secs) { // play a clip once, stretched or squeezed to take `secs` seconds
+    const m = M[k], a = m && m.acts[n]; if (!a) return;
+    const ts = a.getClip().duration / secs;
+    if (m.acts.idle) m.acts.idle.fadeOut(0.05);
+    a.reset(); a.setLoop(T.LoopOnce, 1); a.clampWhenFinished = false; a.timeScale = ts; a.fadeIn(0.05).play();
+    A.until = Math.max(A.until, performance.now() + secs * 1000 + 400); go();
+  }
+
+  function size() {
+    const w = cv3.clientWidth, h = cv3.clientHeight; if (!w) return;
+    R.setPixelRatio(Math.min(devicePixelRatio, 1.5)); R.setSize(w, h, false);
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+  }
+  function draw() {
+    const n = performance.now(), dt = clock.getDelta();
+    if (cur3 && M[cur3]) {
+      const m = M[cur3], kk = Math.max(0, 1 - (n - A.kick) / 130), sw = Math.max(0, 1 - (n - A.sw) / 260);
+      m.mx.update(dt);
+      m.holder.position.set(0.12, 0.02 - 0.6 * sw, 0.1 * kk);
+      m.holder.rotation.set(0.05 * kk, (rot[cur3] || 0) * Math.PI / 2, 0);
+      R.render(sc, cam);
+    }
+    run = n < A.until; run && requestAnimationFrame(draw);
+  }
+  function go() { if (!run) { run = true; clock.getDelta(); requestAnimationFrame(draw); } }
+
+  function swap() {
+    const k = G[cur].k; if (k === cur3) return;
+    size();
+    load(k, (m) => {
+      if (G[cur].k !== k) return;
+      cur3 && M[cur3] && sc.remove(M[cur3].holder);
+      cur3 = k; sc.add(m.holder); A.sw = performance.now(); A.until = performance.now() + 500; go();
+    });
+  }
+  const _fl = flash, _rl = reload, _ui = ui;
+  flash = (k) => { _fl(k); A.kick = performance.now(); if (M[k] && M[k].acts.fire) play(k, "fire", Math.max(0.4, M[k].acts.fire.getClip().duration)); else { A.until = M
