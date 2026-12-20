@@ -301,7 +301,7 @@ $("kit").onclick = () => {
   const T = THREE, cv3 = $("g3d");
   const R = new T.WebGLRenderer({ canvas: cv3, alpha: true, antialias: true });
   R.outputEncoding = T.sRGBEncoding;
-  const sc = new T.Scene(), cam = new T.PerspectiveCamera(50, 1, 0.05, 20);
+  const sc = new T.Scene(), cam = new T.PerspectiveCamera(60, 1, 0.05, 20);
   sc.add(new T.HemisphereLight(0xffffff, 0x555555, 1.3));
   const dl = new T.DirectionalLight(0xffffff, 1.6); dl.position.set(1, 2, 2); sc.add(dl);
   // clip names differ per file; the SCAR file has one long clip, so it is cut into parts by time.
@@ -311,7 +311,7 @@ $("kit").onclick = () => {
     shotgun: { idle: /idle/i, fire: /shot/i, reload: /reload/i },
     sniper: { idle: /idle/i, fire: /shot_nosight/i, reload: /reload_full/i },
   };
-  const rot = JSON.parse(localStorage.getItem("lwrot") || "{}");
+  const rot = JSON.parse(localStorage.getItem("lwrot2") || "{}");
   const M = {}, A = { until: 0, kick: -1e9, sw: -1e9 };
   let cur3 = null, run = false, clock = new T.Clock(), loader = new T.GLTFLoader();
 
@@ -332,6 +332,23 @@ $("kit").onclick = () => {
     return inner;
   }
 
+  // First-person view: put the eye just behind the shoulders, looking where the hands point.
+  function rig(root) {
+    root.updateMatrixWorld(true);
+    const P = (re) => { const a = []; root.traverse((o) => { if (o.isBone && re.test(o.name)) a.push(o.getWorldPosition(new T.Vector3())); }); return a; };
+    const ua = P(/^(uparm_|upper_arm[._]?)[LR]/i), hd = P(/^hand[._]?[LR]/i);
+    if (ua.length < 2 || hd.length < 2) return null;
+    const avg = (a) => a.reduce((t, v) => t.add(v), new T.Vector3()).multiplyScalar(1 / a.length);
+    const s = avg(ua), f = avg(hd).sub(s), L = f.length();
+    f.y = 0; if (!L || f.length() < 1e-6) return null; f.normalize();
+    const up = new T.Vector3(0, 1, 0), z = f.clone().negate(), x = new T.Vector3().crossVectors(up, z).normalize();
+    const e = s.clone().addScaledVector(up, 0.25 * L).addScaledVector(f, -0.2 * L);
+    const B = new T.Matrix4().makeBasis(x, up, z).transpose();
+    const M = new T.Matrix4().makeScale(1 / L, 1 / L, 1 / L).multiply(B).multiply(new T.Matrix4().makeTranslation(-e.x, -e.y, -e.z));
+    const inner = new T.Group(); inner.add(root); inner.matrixAutoUpdate = false; inner.matrix.copy(M);
+    return inner;
+  }
+
   function load(k, done) {
     if (M[k]) return done && done(M[k]);
     if (M[k] === null) return;
@@ -339,7 +356,7 @@ $("kit").onclick = () => {
     st("loading " + k);
     loader.load("models/" + k + ".glb", (g) => { try {
       g.scene.traverse((o) => (o.frustumCulled = false));
-      const holder = new T.Group(); holder.add(fit(g.scene));
+      const holder = new T.Group();
       const mx = new T.AnimationMixer(g.scene), cfg = CFG[k], acts = {};
       const pick = (re) => g.animations.find((a) => re.test(a.name));
       if (cfg.cut) {
@@ -351,7 +368,8 @@ $("kit").onclick = () => {
       mx.addEventListener("finished", back);
       M[k] = { holder, mx, acts, back };
       mx.update(0);
-      st(k + " ok: " + Object.keys(acts).join(","));
+      const rg = rig(g.scene); holder.add(rg || fit(g.scene));
+      st(k + (rg ? " ok(rig): " : " ok(fit): ") + Object.keys(acts).join(","));
       done && done(M[k]);
     } catch (e) { M[k] = undefined; st(k + " error: " + e.message); } }, undefined, () => { M[k] = undefined; st(k + " file not found"); });
   }
@@ -374,7 +392,7 @@ $("kit").onclick = () => {
     if (cur3 && M[cur3]) {
       const m = M[cur3], kk = Math.max(0, 1 - (n - A.kick) / 130), sw = Math.max(0, 1 - (n - A.sw) / 260);
       m.mx.update(dt);
-      m.holder.position.set(0.2, -0.2 - 0.6 * sw, -1.4 + 0.1 * kk);
+      m.holder.position.set(0.12, 0.02 - 0.6 * sw, 0.1 * kk);
       m.holder.rotation.set(0.05 * kk, (rot[cur3] || 0) * Math.PI / 2, 0);
       R.render(sc, cam);
     }
@@ -392,11 +410,4 @@ $("kit").onclick = () => {
     });
   }
   const _fl = flash, _rl = reload, _ui = ui;
-  flash = (k) => { _fl(k); A.kick = performance.now(); if (M[k] && M[k].acts.fire) play(k, "fire", Math.max(0.4, M[k].acts.fire.getClip().duration)); else { A.until = Math.max(A.until, performance.now() + 300); go(); } };
-  reload = (g) => { _rl(g); if (M[g.k] && M[g.k].acts.reload) play(g.k, "reload", g.rl); };
-  ui = () => { _ui(); swap(); };
-  // Fix button: if a gun is sideways or backwards, tap to turn it 90 degrees. Saved on the phone.
-  $("gfix").onclick = () => { if (!cur3) return; rot[cur3] = ((rot[cur3] || 0) + 1) % 4; localStorage.setItem("lwrot", JSON.stringify(rot)); A.until = performance.now() + 100; go(); };
-  addEventListener("resize", () => { size(); go(); });
-  setTimeout(() => ["smg", "ar", "shotgun", "sniper"].forEach((k, i) => setTimeout(() => load(k), i * 4000)), 3000); // preload the rest quietly
-})();
+  flash = (k) => { _fl(k); A.kick = performance.now(); if (M[k] && M[k].acts.fire) play(k, "fire", Math.max(0.4, M[k].acts.fire.getClip().duration)); else { A.until = M
