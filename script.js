@@ -294,7 +294,10 @@ $("kit").onclick = () => {
 
 // ---- 3D hands + gun models (Three.js + GLB files). Rendered only while something moves. ----
 (function () {
-  if (!window.THREE || !THREE.GLTFLoader) return;
+  const st = (t) => { const e = $("g3s"); if (e) e.textContent = "3D: " + t; };
+  if (!window.THREE) return st("three.js did not load");
+  if (!THREE.GLTFLoader) return st("GLTFLoader did not load");
+  st("starting");
   const T = THREE, cv3 = $("g3d");
   const R = new T.WebGLRenderer({ canvas: cv3, alpha: true, antialias: true });
   R.outputEncoding = T.sRGBEncoding;
@@ -333,7 +336,9 @@ $("kit").onclick = () => {
     if (M[k]) return done && done(M[k]);
     if (M[k] === null) return;
     M[k] = null;
-    loader.load("models/" + k + ".glb", (g) => {
+    st("loading " + k);
+    loader.load("models/" + k + ".glb", (g) => { try {
+      g.scene.traverse((o) => (o.frustumCulled = false));
       const holder = new T.Group(); holder.add(fit(g.scene));
       const mx = new T.AnimationMixer(g.scene), cfg = CFG[k], acts = {};
       const pick = (re) => g.animations.find((a) => re.test(a.name));
@@ -346,8 +351,9 @@ $("kit").onclick = () => {
       mx.addEventListener("finished", back);
       M[k] = { holder, mx, acts, back };
       mx.update(0);
+      st(k + " ok: " + Object.keys(acts).join(","));
       done && done(M[k]);
-    }, undefined, () => (M[k] = undefined));
+    } catch (e) { M[k] = undefined; st(k + " error: " + e.message); } }, undefined, () => { M[k] = undefined; st(k + " file not found"); });
   }
 
   function play(k, n, secs) { // play a clip once, stretched or squeezed to take `secs` seconds
